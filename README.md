@@ -123,7 +123,7 @@ The tests run without q, a network connection, or a browser. They include exact 
 
 ## Benchmark codec changes
 
-Run `npm ci` and then `npm run bench`. The [Tinybench](https://github.com/tinylibs/tinybench) suite measures `serialize` and `deserialize` separately. Cases cover a float atom, a small dictionary, ASCII and UTF-8 text, and a general list of 10,000 numbers. Deserialization also covers a q float vector, a 4,096-row q table, and a compressed IPC frame.
+Run `npm ci` and then `npm run bench`. The [Tinybench](https://github.com/tinylibs/tinybench) suite measures `serialize` and `deserialize` separately. Both directions cover float, symbol and datetime atoms, ASCII and UTF-8 text, a small dictionary and general lists of numbers and records. Deserialization also covers homogeneous q vectors, simple and keyed tables, and a compressed IPC frame. Symbol vector cases exercise repeated short ASCII, distinct longer ASCII and UTF-8 values.
 
 Input construction, warmup, and result checks are outside the timed measurements. Deserialization uses the same prebuilt `ArrayBuffer` frames for every revision. Small cases time batches of calls to reduce timer overhead. The table reports mean nanoseconds and operations per second per codec call. The sample count is the number of timed batches.
 
