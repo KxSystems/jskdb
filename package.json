@@ -1,0 +1,37 @@
+{
+  "name": "kdb-js",
+  "version": "1.0.0",
+  "description": "Serialize and deserialize kdb+ IPC messages in JavaScript",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "main": "./c.js",
+  "exports": "./c.js",
+  "files": [
+    "c.js"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "node --check c.js",
+    "prepack": "npm run build",
+    "test": "node --test",
+    "test:coverage": "c8 node --test",
+    "bench": "node bench/codec.mjs",
+    "bench:compare": "node bench/compare.mjs"
+  },
+  "devDependencies": {
+    "c8": "^9.1.0",
+    "tinybench": "^6.2.5"
+  },
+  "c8": {
+    "all": true,
+    "include": [
+      "c.js"
+    ],
+    "reporter": [
+      "text",
+      "lcov"
+    ]
+  }
+}
