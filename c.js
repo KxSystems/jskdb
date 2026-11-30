@@ -1,200 +1,185 @@
-// Standalone package changes: export the codec in Node.js and keep the
-// decompression copy index local. The classic browser script API is retained.
-// 2023.10.03 fixed rSecond decode
-// 2021.04.05 added decompress support
-// 2016.09.15 performance enhancement for temporal constructors and type identification
-// 2016.03.18 char vectors and symbols now [de]serialize [from]to utf8
-// 2014.03.18 Serialize date now adjusts for timezone.
-// 2013.04.29 Dict decodes to map, except for keyed tables.
-// 2013.02.13 Keyed tables were not being decoded correctly.
-// 2012.06.20 Fix up browser compatibility. Strings starting with ` encode as symbol type.
-// 2012.05.15 Provisional test release, subject to change
-// for use with websockets and kdb+v3.0, (de)serializing kdb+ ipc formatted data within javascript within a browser.
-// e.g. on kdb+ process, set .z.ws:{neg[.z.w] -8!value -9!x;}
-// and then within javascript websocket.send(serialize("10+20"));
-// ws.onmessage=function(e){var arrayBuffer=e.data;if(arrayBuffer){var v=deserialize(arrayBuffer);...
-// note ws.binaryType = 'arraybuffer';
-
-function u8u16(u16){
-  var u8=[];
-  for(var i=0;i<u16.length;i++){
-    var c=u16.charCodeAt(i);
-    if(c<0x80)u8.push(c);
-    else if(c<0x800)u8.push(0xc0|(c>>6),0x80|(c&0x3f));
-    else if(c<0xd800||c>=0xe000)u8.push(0xe0|(c>>12),0x80|((c>>6)&0x3f),0x80|(c&0x3f));
-    else{
-      c=0x10000+(((c&0x3ff)<<10)|(u16.charCodeAt(++i)&0x3ff));
-      u8.push(0xf0|(c>>18),0x80|((c>>12)&0x3f),0x80|((c>>6)&0x3f),0x80|(c&0x3f));
-    }
+// kdb+ IPC JavaScript codec, performance-oriented revision.
+// Preserves the legacy serialize/deserialize API and type mappings.
+var kdbEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+var kdbDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', {ignoreBOM:true}) : null;
+function u8u16(s) {
+  if (kdbEncoder) return kdbEncoder.encode(s);
+  var a=[];
+  for(var i=0;i<s.length;i++) {
+    var c=s.charCodeAt(i);
+    if(c>=0xd800 && c<=0xdbff) {
+      var d=s.charCodeAt(i+1);
+      if(d>=0xdc00 && d<=0xdfff){c=0x10000+((c-0xd800)<<10)+d-0xdc00;i++;}else c=0xfffd;
+    } else if(c>=0xdc00 && c<=0xdfff)c=0xfffd;
+    if(c<128)a.push(c);
+    else if(c<2048)a.push(192|(c>>6),128|(c&63));
+    else if(c<65536)a.push(224|(c>>12),128|((c>>6)&63),128|(c&63));
+    else a.push(240|(c>>18),128|((c>>12)&63),128|((c>>6)&63),128|(c&63));
   }
-  return u8;
+  return new Uint8Array(a);
 }
-
-function u16u8(u8){
-  var u16="",c,c1,c2;
-  for(var i=0;i<u8.length;i++)
-    switch((c=u8[i])>>4){ 
-      case 0:case 1:case 2:case 3:case 4:case 5:case 6:case 7:u16+=String.fromCharCode(c);break;
-      case 12:case 13:c1=u8[++i];u16+=String.fromCharCode(((c&0x1F)<<6)|(c1&0x3F));break;
-      case 14:c1=u8[++i];c2=u8[++i];u16+=String.fromCharCode(((c&0x0F)<<12)|((c1&0x3F)<<6)|((c2&0x3F)<<0));break;
-    }
-  return u16;
-}
-
-function uncompress(b) {
-  b=new Uint8Array(b)
-  if (b.length < 12 + 1) {
-    return b;
+function u16u8(a) {
+  if(kdbDecoder)return kdbDecoder.decode(a instanceof Uint8Array?a:new Uint8Array(a));
+  var s='';
+  for(var i=0;i<a.length;) {
+    var c=a[i++], n=0, min=0;
+    if(c<128){s+=String.fromCharCode(c);continue;}
+    if(c>=194&&c<=223){n=1;min=128;c&=31;}
+    else if(c>=224&&c<=239){n=2;min=2048;c&=15;}
+    else if(c>=240&&c<=244){n=3;min=65536;c&=7;}
+    else {s+='\ufffd';continue;}
+    while(n && i<a.length && (a[i]&192)===128){c=(c<<6)|(a[i++]&63);n--;}
+    if(n||c<min||c>0x10ffff||(c>=0xd800&&c<=0xdfff))s+='\ufffd';
+    else if(c<65536)s+=String.fromCharCode(c);
+    else {c-=65536;s+=String.fromCharCode(0xd800+(c>>10),0xdc00+(c&1023));}
   }
-  function i32u8(u8){return new Uint32Array(u8)[0];}
-  var n = 0,r = 0,f = 0,s = 8,p = s,i = 0,d=12;
-  var usize = i32u8(b.buffer.slice(8, 12));
-  var dst = new Uint8Array(usize);
-  var aa = new Int32Array(256);
-  for (; s < dst.length;) {
-    if (i == 0) {
-      f = 0xff & b[d++];
-      i = 1;
-    }
-    if ((f & i) != 0) {
-      r = aa[0xff & b[d++]];
-      dst[s++] = dst[r++];
-      dst[s++] = dst[r++];
-      n = 0xff & b[d++];
-      for (var m = 0; m < n; m++) {
-        dst[s + m] = dst[r + m];
-      }
-    } else {
-      dst[s++] = b[d++];
-    }
-    for (; p < s - 1;) {
-      aa[(0xff & dst[p]) ^ (0xff & dst[p + 1])] = p++;
-    }
-    if ((f & i) != 0) {
-      s += n;
-      p = s;
-    }
-    i *= 2;
-    if (i == 256) {
-      i = 0;
-    }
+  return s;
+}
+function kdbBytes(x){return x instanceof Uint8Array?x:ArrayBuffer.isView(x)?new Uint8Array(x.buffer,x.byteOffset,x.byteLength):new Uint8Array(x);}
+function compressed(x){return kdbBytes(x)[2]===1;}
+function uncompress(x){
+  var b=kdbBytes(x);
+  if(b.length<13)throw new RangeError('truncated compressed IPC message');
+  var le=b[0]===1, usize=new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(8,le);
+  if(usize<8)throw new RangeError('invalid expanded length');
+  var dst=new Uint8Array(usize), aa=new Int32Array(256);
+  dst.set(b.subarray(0,8));dst[2]=0;
+  new DataView(dst.buffer).setUint32(4,usize,le);
+  var s=8,p=8,d=12,mask=0,f=0;
+  while(s<usize){
+    if(!mask){if(d>=b.length)throw new RangeError('truncated compression flags');f=b[d++];mask=1;}
+    var match=f&mask,n=0;
+    if(match){
+      if(d+2>b.length)throw new RangeError('truncated backreference');
+      var r=aa[b[d++]], count=b[d++];
+      if(r<8||r>=s||s+2+count>usize)throw new RangeError('invalid backreference');
+      dst[s++]=dst[r++];dst[s++]=dst[r++];n=count;
+      // Overlapping references must expand forwards, not use memmove semantics.
+      if(n>=32 && r+n<=s)dst.set(dst.subarray(r,r+n),s);
+      else for(var m=0;m<n;m++)dst[s+m]=dst[r+m];
+    }else{if(d>=b.length)throw new RangeError('truncated literal');dst[s++]=b[d++];}
+    while(p<s-1){aa[dst[p]^dst[p+1]]=p;p++;}
+    if(match){s+=n;p=s;}
+    mask=(mask<<1)&255;
   }
   return dst;
 }
-
-function compressed(x){return new Uint8Array(x)[2]==1;}
-
+var kdbHex=[];
+for(var kdbI=0;kdbI<256;kdbI++)kdbHex[kdbI]=(kdbI<16?'0':'')+kdbI.toString(16);
 function deserialize(x){
-  var a=x[0],pos=8,j2p32=Math.pow(2,32),ub=new Uint8Array(x),sb=new Int8Array(x),bb=new Uint8Array(8),hb=new Int16Array(bb.buffer),ib=new Int32Array(bb.buffer),eb=new Float32Array(bb.buffer),fb=new Float64Array(bb.buffer);
-  const msDay=86400000, QEpoch = msDay*10957;
-  function rBool(){return rInt8()==1;}
+  var ub=kdbBytes(x);
+  if(ub.length<8)throw new RangeError('truncated IPC header');
+  if(ub[2]===1)ub=uncompress(ub);
+  var dv=new DataView(ub.buffer,ub.byteOffset,ub.byteLength),pos=8,le=ub[0]===1;
+  var msDay=86400000,QEpoch=946684800000;
+  function rInt8(){return dv.getInt8(pos++);}
+  function rUInt8(){return dv.getUint8(pos++);}
+  function rBool(){return rUInt8()===1;}
   function rChar(){return String.fromCharCode(rInt8());}
-  function rInt8(){return sb[pos++];}
-  function rNUInt8(n){for(var i=0;i<n;i++)bb[i]=ub[pos++];}
-  function rUInt8(){return ub[pos++];}
-  function rGuid(){var x="0123456789abcdef",s="";for(var i=0;i<16;i++){var c=rUInt8();s+=i==4||i==6||i==8||i==10?"-":"";s+=x[c>>4];s+=x[c&15];}return s;}
-  function rInt16(){rNUInt8(2);var h=hb[0];return h==-32768?NaN:h==-32767?-Infinity:h==32767?Infinity:h;}
-  function rInt32(){rNUInt8(4);var i=ib[0];return i==-2147483648?NaN:i==-2147483647?-Infinity:i==2147483647?Infinity:i;}
-  function rInt64(){rNUInt8(8);var x=ib[1],y=ib[0];return x*j2p32+(y>=0?y:j2p32+y);}// closest number to 64 bit int...
-  function rFloat32(){rNUInt8(4);return eb[0];}
-  function rFloat64(){rNUInt8(8);return fb[0];}
-  function rSymbol(){var i=pos,c,s=[];while((c=rUInt8())!==0)s.push(c);return u16u8(s);};
+  function rGuid(){var s='';for(var i=0;i<16;i++){if(i===4||i===6||i===8||i===10)s+='-';s+=kdbHex[rUInt8()];}return s;}
+  function rInt16(){var v=dv.getInt16(pos,le);pos+=2;return v===-32768?NaN:v===-32767?-Infinity:v===32767?Infinity:v;}
+  function rInt32(){var v=dv.getInt32(pos,le);pos+=4;return v===-2147483648?NaN:v===-2147483647?-Infinity:v===2147483647?Infinity:v;}
+  function rInt64(){var hi=dv.getInt32(pos+(le?4:0),le),lo=dv.getUint32(pos+(le?0:4),le);pos+=8;return hi*4294967296+lo;}
+  function rFloat32(){var v=dv.getFloat32(pos,le);pos+=4;return v;}
+  function rFloat64(){var v=dv.getFloat64(pos,le);pos+=8;return v;}
+  function rSymbol(){
+    var start=pos,limit=Math.min(start+12,ub.length),i=start;
+    // Only scan a small prefix before falling back to the UTF-8 decoder.
+    for(;i<limit;i++){
+      var c=ub[i];
+      if(c===0){
+        pos=i+1;
+        var s='';
+        for(var j=start;j<i;j++)s+=String.fromCharCode(ub[j]);
+        return s;
+      }
+      if(c>=128)break;
+    }
+    var end=ub.indexOf(0,i);
+    if(end<0)throw new RangeError('unterminated symbol');
+    var s=u16u8(ub.subarray(start,end));pos=end+1;return s;
+  }
+  function date(n){return new Date(QEpoch+n);}
   function rTimestamp(){return date(rInt64()/1000000);}
   function rMonth(){return new Date(Date.UTC(2000,rInt32(),1));}
-  function date(n){return new Date(QEpoch+n);}
   function rDate(){return date(rInt32()*msDay);}
   function rDateTime(){return date(rFloat64()*msDay);}
   function rTimespan(){return date(rInt64()/1000000);}
-  function rSecond(){return date(rInt32()*1000);}
   function rMinute(){return date(rInt32()*60000);}
+  function rSecond(){return date(rInt32()*1000);}
   function rTime(){return date(rInt32());}
+  var readers=[r,rBool,rGuid,null,rUInt8,rInt16,rInt32,rInt64,rFloat32,rFloat64,rChar,rSymbol,rTimestamp,rMonth,rDate,rDateTime,rTimespan,rMinute,rSecond,rTime];
+  var widths=[1,1,16,0,1,2,4,8,4,8,1,1,8,4,4,8,8,4,4,4];
+  function length(){var n=dv.getInt32(pos,le);pos+=4;if(n<0)throw new RangeError('negative vector length');return n;}
   function r(){
-    var fns=[r,rBool,rGuid,null,rUInt8,rInt16,rInt32,rInt64,rFloat32,rFloat64,rChar,rSymbol,rTimestamp,rMonth,rDate,rDateTime,rTimespan,rMinute,rSecond,rTime];
-    var i=0,n,t=rInt8();
-    if(t<0&&t>-20)return fns[-t]();
-    if(t>99){
-      if(t==100){rSymbol();return r();}
-      if(t<104)return rInt8()===0&&t==101?null:"func";
-      if(t>105)r();
-      else for(n=rInt32();i<n;i++)r();
-      return"func";}
-    if(99==t){
-      var flip=98==ub[pos],x=r(),y=r(),o;
-      if(!flip){
-        o={};
-        for(var i=0;i<x.length;i++)
-          o[x[i]]=y[i];
-      }else
-        o=new Array(2),o[0]=x,o[1]=y;
-      return o;
-    }
+    var t=rInt8(),i,n,a,keys,vals,o,j;
+    if(t<0&&t>-20&&readers[-t])return readers[-t]();
+    if(t>99){if(t===100){rSymbol();return r();}if(t<104)return rInt8()===0&&t===101?null:'func';if(t>105)r();else for(n=length(),i=0;i<n;i++)r();return 'func';}
+    if(t===99){var flip=ub[pos]===98;keys=r();vals=r();if(flip)return [keys,vals];o={};for(i=0;i<keys.length;i++)o[keys[i]]=vals[i];return o;}
     pos++;
-    if(98==t){
- //    return r(); // better as array of dicts?
-      rInt8(); // check type is 99 here
-    // read the arrays and then flip them into an array of dicts
-      var x=r(),y=r();
-      var A=new Array(y[0].length);
-      for(var j=0;j<y[0].length;j++){
-        var o={};
-        for(var i=0;i<x.length;i++)
-          o[x[i]]=y[i][j];
-        A[j]=o;}
-      return A;}
-    n=rInt32();
-    if(10==t){var s=[];n+=pos;for(;pos<n;s.push(rUInt8()));return u16u8(s);}
-    var A=new Array(n);
-    var f=fns[t];
-    for(i=0;i<n;i++)A[i]=f();
-    return A;}
-  if(compressed(x)){
-    return deserialize(uncompress(ub));
+    if(t===98){rInt8();keys=r();vals=r();a=new Array(vals.length?vals[0].length:0);for(j=0;j<a.length;j++){o={};for(i=0;i<keys.length;i++)o[keys[i]]=vals[i][j];a[j]=o;}return a;}
+    n=length();
+    if(!readers[t])throw new Error('unsupported IPC type '+t);
+    if(n>(ub.length-pos)/widths[t])throw new RangeError('truncated vector');
+    if(t===10){var s=u16u8(ub.subarray(pos,pos+n));pos+=n;return s;}
+    a=new Array(n);
+    // Dedicated loops avoid polymorphic indirect calls for common numeric vectors.
+    if(t===9){for(i=0;i<n;i++,pos+=8)a[i]=dv.getFloat64(pos,le);}
+    else if(t===8){for(i=0;i<n;i++,pos+=4)a[i]=dv.getFloat32(pos,le);}
+    else if(t===6){for(i=0;i<n;i++)a[i]=rInt32();}
+    else if(t===5){for(i=0;i<n;i++)a[i]=rInt16();}
+    else if(t===7){for(i=0;i<n;i++)a[i]=rInt64();}
+    else if(t===4){for(i=0;i<n;i++)a[i]=ub[pos++];}
+    else if(t===1){for(i=0;i<n;i++)a[i]=ub[pos++]===1;}
+    else {var f=readers[t];for(i=0;i<n;i++)a[i]=f();}
+    return a;
   }
-  return r();}
+  return r();
+}
+// Compute UTF-8 size without allocating an encoded copy.
+function kdbUtf8Length(s,start){var n=0;for(var i=start;i<s.length;i++){var c=s.charCodeAt(i);if(c<128)n++;else if(c<2048)n+=2;else if(c>=0xd800&&c<=0xdbff&&s.charCodeAt(i+1)>=0xdc00&&s.charCodeAt(i+1)<=0xdfff){n+=4;i++;}else n+=3;}return n;}
+function serialize(x){
+  var pos=8,ub,dv;
+  // The original maps all JS arrays to general lists, and objects to dictionaries.
+  function type(v){if(v===null)return 'null';if(Array.isArray(v))return 'array';if(v instanceof Date)return 'date';return typeof v;}
+  function size(v,symbol){
+    if(symbol)return 2+kdbUtf8Length(v,0);
+    switch(type(v)){
+      case 'null':return 2;
+      case 'boolean':return 2;
+      case 'number':case 'date':return 9;
+      case 'string':return v[0]==='`'?2+kdbUtf8Length(v,1):6+kdbUtf8Length(v,0);
+      case 'array':var n=6;for(var i=0;i<v.length;i++)n+=size(v[i],false);return n;
+      case 'object':var keys=Object.keys(v),n=13;for(var i=0;i<keys.length;i++)n+=size(keys[i],true);for(var k in v)n+=size(v[k],false);return n;
+      default:throw 'bad type '+type(v);
+    }
+  }
+  function byte(v){ub[pos++]=v;}
+  function int(v){dv.setInt32(pos,v,true);pos+=4;}
+  function float(v){dv.setFloat64(pos,v,true);pos+=8;}
+  function utf8(s){
+    if(kdbEncoder&&kdbEncoder.encodeInto){var result=kdbEncoder.encodeInto(s,ub.subarray(pos));if(result.read!==s.length)throw new RangeError('serialization size mismatch');pos+=result.written;}
+    else {var a=u8u16(s);ub.set(a,pos);pos+=a.length;}
+  }
+  function symbol(s){byte(-11);utf8(s);byte(0);}
+  function listHeader(n){byte(0);byte(0);int(n);}
+  function w(v){
+    switch(type(v)){
+      case 'null':byte(101);byte(0);break;
+      case 'boolean':byte(-1);byte(v?1:0);break;
+      case 'number':byte(-9);float(v);break;
+      case 'date':byte(-15);float((v.getTime()-v.getTimezoneOffset()*60000)/86400000-10957);break;
+      case 'string':if(v[0]==='`')symbol(v.slice(1));else{byte(10);byte(0);var offset=pos;pos+=4;var start=pos;utf8(v);dv.setInt32(offset,pos-start,true);}break;
+      case 'array':listHeader(v.length);for(var i=0;i<v.length;i++)w(v[i]);break;
+      case 'object':var keys=Object.keys(v),values=[];for(var k in v)values.push(v[k]);byte(99);listHeader(keys.length);for(var i=0;i<keys.length;i++)symbol(keys[i]);listHeader(values.length);for(var i=0;i<values.length;i++)w(values[i]);break;
+      default:throw 'bad type '+type(v);
+    }
+  }
+  var ab=new ArrayBuffer(8+size(x,false));ub=new Uint8Array(ab);dv=new DataView(ab);ub[0]=1;dv.setUint32(4,ub.length,true);w(x);
+  if(pos!==ub.length)throw new RangeError('serialization size mismatch');
+  return ab;
+}
 
-// notes:
-// all vectors are serialised as generic lists containing atoms, except strings
-// numbers are serialised as floats. date is a number.
-// null is serialised as (::)
-function serialize(x){var a=1,pos=0,ub,bb=new Uint8Array(8),ib=new Int32Array(bb.buffer),fb=new Float64Array(bb.buffer);
-  function toType(obj) {var jsType=typeof obj;if(jsType!=='object'&&jsType!=='function') return jsType;
-    if(!obj)return 'null';if(obj instanceof Array)return 'array';if(obj instanceof Date)return 'date';return 'object';}
-  function getKeys(x){return Object.keys(x);}
-  function getVals(x){var v=[];for(var o in x)v.push(x[o]);return v;}
-  function calcN(x,dt){
-    var t=dt?dt:toType(x);
-    switch(t){
-      case'null':return 2;
-      case'object':return 1+calcN(getKeys(x),'symbols')+calcN(getVals(x),null);
-      case'boolean':return 2;
-      case'number':return 9;
-      case'array':{var n=6;for(var i=0;i<x.length;i++)n+=calcN(x[i],null);return n;}
-      case'symbols':{var n=6;for(var i=0;i<x.length;i++)n+=calcN(x[i],'symbol');return n;}
-      case'string':return u8u16(x).length+(x[0]=='`'?1:6);
-      case'date':return 9;
-      case'symbol':return 2+u8u16(x).length;}
-    throw "bad type "+t;}
-  function wb(b){ub[pos++]=b;}
-  function wn(n){for(var i=0;i<n;i++)ub[pos++]=bb[i];}
-  function w(x,dt){
-    var t=dt?dt:toType(x);
-    switch(t){
-      case 'null':{wb(101);wb(0);}break;
-      case 'boolean':{wb(-1);wb(x?1:0);}break;
-      case 'number':{wb(-9);fb[0]=x;wn(8);}break;
-      case 'date':{wb(-15);fb[0]=((x.getTime()-(new Date(x)).getTimezoneOffset()*60000)/86400000)-10957;wn(8);}break;
-      case 'symbol':{wb(-11);x=u8u16(x);for(var i=0;i<x.length;i++)wb(x[i]);wb(0);}break;
-      case 'string':if(x[0]=='`'){w(x.substr(1),'symbol');}else{wb(10);wb(0);x=u8u16(x);ib[0]=x.length;wn(4);for(var i=0;i<x.length;i++)wb(x[i]);}break;
-      case 'object':{wb(99);w(getKeys(x),'symbols');w(getVals(x),null);}break;
-      case 'array':{wb(0);wb(0);ib[0]=x.length;wn(4);for(var i=0;i<x.length;i++)w(x[i],null);}break;
-      case 'symbols':{wb(0);wb(0);ib[0]=x.length;wn(4);for(var i=0;i<x.length;i++)w(x[i],'symbol');}break;}}
-  var n=calcN(x,null);
-  var ab=new ArrayBuffer(8+n);
-  ub=new Uint8Array(ab);
-  wb(1);wb(0);wb(0);wb(0);ib[0]=ub.length;wn(4);w(x,null);
-  return ab;}
-
-if (typeof module === 'object' && module.exports) {
-  exports.serialize = serialize;
-  exports.deserialize = deserialize;
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { serialize, deserialize };
 }
