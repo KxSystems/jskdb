@@ -77,8 +77,8 @@ function deserialize(x){
   function rBool(){return rUInt8()===1;}
   function rChar(){return String.fromCharCode(rInt8());}
   function rGuid(){var s='';for(var i=0;i<16;i++){if(i===4||i===6||i===8||i===10)s+='-';s+=kdbHex[rUInt8()];}return s;}
-  function rInt16(){var v=dv.getInt16(pos,le);pos+=2;return v===-32768?NaN:v===-32767?-Infinity:v===32767?Infinity:v;}
-  function rInt32(){var v=dv.getInt32(pos,le);pos+=4;return v===-2147483648?NaN:v===-2147483647?-Infinity:v===2147483647?Infinity:v;}
+  function rInt16(){var v=dv.getInt16(pos,le);pos+=2;return v===-32768?Number.NaN:v===-32767?-Infinity:v===32767?Infinity:v;}
+  function rInt32(){var v=dv.getInt32(pos,le);pos+=4;return v===-2147483648?Number.NaN:v===-2147483647?-Infinity:v===2147483647?Infinity:v;}
   function rInt64(){var hi=dv.getInt32(pos+(le?4:0),le),lo=dv.getUint32(pos+(le?0:4),le);pos+=8;return hi*4294967296+lo;}
   function rFloat32(){var v=dv.getFloat32(pos,le);pos+=4;return v;}
   function rFloat64(){var v=dv.getFloat64(pos,le);pos+=8;return v;}
