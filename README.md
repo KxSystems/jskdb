@@ -1,6 +1,8 @@
-# kdb-js
+# jskdb
 
-`kdb-js` serializes JavaScript values to kdb+ IPC bytes and deserializes kdb+ IPC bytes to JavaScript values. Use it with kdb+ WebSocket messages or with IPC frames produced by q's `-8!`. The application manages connections and message handling.
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=KxSystems_jskdb&metric=coverage)](https://sonarcloud.io/dashboard?id=KxSystems_jskdb) <a href="https://sonarcloud.io/dashboard?id=KxSystems_jskdb"><img src="https://sonarcloud.io/images/project_badges/sonarcloud-white.svg" width="125"></a>
+
+Serializes JavaScript values to kdb+ IPC bytes and deserializes kdb+ IPC bytes to JavaScript values. Use it with kdb+ WebSocket messages or with IPC frames produced by q's `-8!`. The application manages connections and message handling.
 
 ## Install
 
