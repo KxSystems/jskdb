@@ -210,7 +210,10 @@ function serialize(x){
       case 'boolean':return 2;
       case 'number':case 'date':return 9;
       case 'string':return v[0]==='`'?2+kdbUtf8Length(v,1):6+kdbUtf8Length(v,0);
-      case 'array':var n=6;for(const i of v)n+=size(i,false);return n;
+      case 'array':
+        var n=6;
+        for(const item of v)n+=typeof item==='number'?9:size(item,false);
+        return n;
       case 'object':var keys=Object.keys(v),n=13;for(const i of keys)n+=size(i,true);for(var k in v)n+=size(v[k],false);return n;
       default:throw 'bad type '+type(v);
     }
@@ -219,6 +222,17 @@ function serialize(x){
   function int(v){dv.setInt32(pos,v,true);pos+=4;}
   function float(v){dv.setFloat64(pos,v,true);pos+=8;}
   function utf8(s){
+    // Small ASCII keys and symbols can be written directly into the IPC frame.
+    if(s.length<=16){
+      var start=pos;
+      for(var i=0;i<s.length;i++){
+        var c=s.charCodeAt(i);
+        if(c>=128)break;
+        ub[pos++]=c;
+      }
+      if(i===s.length)return;
+      pos=start;
+    }
     if(kdbEncoder&&kdbEncoder.encodeInto){
       var result=kdbEncoder.encodeInto(s,ub.subarray(pos));
       if(result.read!==s.length)throw new RangeError('serialization size mismatch');
@@ -239,7 +253,13 @@ function serialize(x){
       case 'number':byte(-9);float(v);break;
       case 'date':byte(-15);float((v.getTime()-v.getTimezoneOffset()*60000)/86400000-10957);break;
       case 'string':if(v[0]==='`')symbol(v.slice(1));else{byte(10);byte(0);var offset=pos;pos+=4;var start=pos;utf8(v);dv.setInt32(offset,pos-start,true);}break;
-      case 'array':listHeader(v.length);for(const i of v)w(i);break;
+      case 'array':
+        listHeader(v.length);
+        for(const item of v){
+          if(typeof item==='number'){byte(-9);float(item);}
+          else w(item);
+        }
+        break;
       case 'object':var keys=Object.keys(v),values=[];for(var k in v)values.push(v[k]);byte(99);listHeader(keys.length);for(const i of keys)symbol(i);listHeader(values.length);for(const i of values)w(i);break;
       default:throw 'bad type '+type(v);
     }
