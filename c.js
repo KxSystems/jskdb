@@ -210,8 +210,8 @@ function serialize(x){
       case 'boolean':return 2;
       case 'number':case 'date':return 9;
       case 'string':return v[0]==='`'?2+kdbUtf8Length(v,1):6+kdbUtf8Length(v,0);
-      case 'array':var n=6;for(var i=0;i<v.length;i++)n+=size(v[i],false);return n;
-      case 'object':var keys=Object.keys(v),n=13;for(var i=0;i<keys.length;i++)n+=size(keys[i],true);for(var k in v)n+=size(v[k],false);return n;
+      case 'array':var n=6;for(const i of v)n+=size(i,false);return n;
+      case 'object':var keys=Object.keys(v),n=13;for(const i of keys)n+=size(i,true);for(var k in v)n+=size(v[k],false);return n;
       default:throw 'bad type '+type(v);
     }
   }
@@ -239,8 +239,8 @@ function serialize(x){
       case 'number':byte(-9);float(v);break;
       case 'date':byte(-15);float((v.getTime()-v.getTimezoneOffset()*60000)/86400000-10957);break;
       case 'string':if(v[0]==='`')symbol(v.slice(1));else{byte(10);byte(0);var offset=pos;pos+=4;var start=pos;utf8(v);dv.setInt32(offset,pos-start,true);}break;
-      case 'array':listHeader(v.length);for(var i=0;i<v.length;i++)w(v[i]);break;
-      case 'object':var keys=Object.keys(v),values=[];for(var k in v)values.push(v[k]);byte(99);listHeader(keys.length);for(var i=0;i<keys.length;i++)symbol(keys[i]);listHeader(values.length);for(var i=0;i<values.length;i++)w(values[i]);break;
+      case 'array':listHeader(v.length);for(const i of v)w(i);break;
+      case 'object':var keys=Object.keys(v),values=[];for(var k in v)values.push(v[k]);byte(99);listHeader(keys.length);for(const i of keys)symbol(i);listHeader(values.length);for(const i of values)w(i);break;
       default:throw 'bad type '+type(v);
     }
   }
