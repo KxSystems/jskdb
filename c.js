@@ -76,7 +76,16 @@ function deserialize(x){
   function rUInt8(){return dv.getUint8(pos++);}
   function rBool(){return rUInt8()===1;}
   function rChar(){return String.fromCharCode(rInt8());}
-  function rGuid(){var s='';for(var i=0;i<16;i++){if(i===4||i===6||i===8||i===10)s+='-';s+=kdbHex[rUInt8()];}return s;}
+  function rGuid(){
+    var p=pos,h=kdbHex;
+    if(p+16>ub.length)throw new RangeError('truncated GUID');
+    pos=p+16;
+    // GUID byte order is independent of the IPC frame's endianness.
+    return h[ub[p]]+h[ub[p+1]]+h[ub[p+2]]+h[ub[p+3]]+'-'+
+           h[ub[p+4]]+h[ub[p+5]]+'-'+h[ub[p+6]]+h[ub[p+7]]+'-'+
+           h[ub[p+8]]+h[ub[p+9]]+'-'+h[ub[p+10]]+h[ub[p+11]]+
+           h[ub[p+12]]+h[ub[p+13]]+h[ub[p+14]]+h[ub[p+15]];
+  }
   function rInt16(){var v=dv.getInt16(pos,le);pos+=2;return v===-32768?Number.NaN:v===-32767?-Infinity:v===32767?Infinity:v;}
   function rInt32(){var v=dv.getInt32(pos,le);pos+=4;return v===-2147483648?Number.NaN:v===-2147483647?-Infinity:v===2147483647?Infinity:v;}
   function rInt64(){var hi=dv.getInt32(pos+(le?4:0),le),lo=dv.getUint32(pos+(le?0:4),le);pos+=8;return hi*4294967296+lo;}
@@ -89,6 +98,7 @@ function deserialize(x){
       var c=ub[i];
       if(c===0){
         pos=i+1;
+        if(i-start===3)return String.fromCharCode(ub[start],ub[start+1],ub[start+2]);
         var s='';
         for(var j=start;j<i;j++)s+=String.fromCharCode(ub[j]);
         return s;
@@ -131,6 +141,13 @@ function deserialize(x){
     else if(t===7){for(i=0;i<n;i++)a[i]=rInt64();}
     else if(t===4){for(i=0;i<n;i++)a[i]=ub[pos++];}
     else if(t===1){for(i=0;i<n;i++)a[i]=ub[pos++]===1;}
+    else if(t===0){
+      // JS numeric arrays are general lists of q float atoms.
+      for(i=0;i<n;i++){
+        if(ub[pos]===0xf7){pos++;a[i]=rFloat64();}
+        else a[i]=r();
+      }
+    }
     else {var f=readers[t];for(i=0;i<n;i++)a[i]=f();}
     return a;
   }
@@ -141,7 +158,14 @@ function kdbUtf8Length(s,start){var n=0;for(var i=start;i<s.length;i++){var c=s.
 function serialize(x){
   var pos=8,ub,dv;
   // The original maps all JS arrays to general lists, and objects to dictionaries.
-  function type(v){if(v===null)return 'null';if(Array.isArray(v))return 'array';if(v instanceof Date)return 'date';return typeof v;}
+  function type(v){
+    var kind=typeof v;
+    if(kind!=='object')return kind;
+    if(v===null)return 'null';
+    if(Array.isArray(v))return 'array';
+    if(v instanceof Date)return 'date';
+    return kind;
+  }
   function size(v,symbol){
     if(symbol)return 2+kdbUtf8Length(v,0);
     switch(type(v)){
@@ -174,6 +198,17 @@ function serialize(x){
       case 'object':var keys=Object.keys(v),values=[];for(var k in v)values.push(v[k]);byte(99);listHeader(keys.length);for(var i=0;i<keys.length;i++)symbol(keys[i]);listHeader(values.length);for(var i=0;i<values.length;i++)w(values[i]);break;
       default:throw 'bad type '+type(v);
     }
+  }
+  // Native encoding plus a copy avoids a separate UTF-8 sizing pass on long strings.
+  if(typeof x==='string'&&x.length>=1024&&x[0]!=='`'&&kdbEncoder){
+    var encoded=kdbEncoder.encode(x);
+    var buffer=new ArrayBuffer(14+encoded.length),header=new DataView(buffer);
+    header.setUint8(0,1);
+    header.setUint32(4,buffer.byteLength,true);
+    header.setUint8(8,10);
+    header.setInt32(10,encoded.length,true);
+    new Uint8Array(buffer).set(encoded,14);
+    return buffer;
   }
   var ab=new ArrayBuffer(8+size(x,false));ub=new Uint8Array(ab);dv=new DataView(ab);ub[0]=1;dv.setUint32(4,ub.length,true);w(x);
   if(pos!==ub.length)throw new RangeError('serialization size mismatch');
