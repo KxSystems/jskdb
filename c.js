@@ -47,7 +47,11 @@ function uncompress(x){
   new DataView(dst.buffer).setUint32(4,usize,le);
   var s=8,p=8,d=12,mask=0,f=0;
   while(s<usize){
-    if(!mask){if(d>=b.length)throw new RangeError('truncated compression flags');f=b[d++];mask=1;}
+    if(!mask){
+      if(d>=b.length)throw new RangeError('truncated compression flags');
+      f=b[d++];
+      mask=1;
+    }
     var match=f&mask,n=0;
     if(match){
       if(d+2>b.length)throw new RangeError('truncated backreference');
@@ -57,7 +61,10 @@ function uncompress(x){
       // Overlapping references must expand forwards, not use memmove semantics.
       if(n>=32 && r+n<=s)dst.set(dst.subarray(r,r+n),s);
       else for(var m=0;m<n;m++)dst[s+m]=dst[r+m];
-    }else{if(d>=b.length)throw new RangeError('truncated literal');dst[s++]=b[d++];}
+    }else{
+      if(d>=b.length)throw new RangeError('truncated literal');
+      dst[s++]=b[d++];
+    }
     while(p<s-1){aa[dst[p]^dst[p+1]]=p;p++;}
     if(match){s+=n;p=s;}
     mask=(mask<<1)&255;
@@ -120,14 +127,44 @@ function deserialize(x){
   function rTime(){return date(rInt32());}
   var readers=[r,rBool,rGuid,null,rUInt8,rInt16,rInt32,rInt64,rFloat32,rFloat64,rChar,rSymbol,rTimestamp,rMonth,rDate,rDateTime,rTimespan,rMinute,rSecond,rTime];
   var widths=[1,1,16,0,1,2,4,8,4,8,1,1,8,4,4,8,8,4,4,4];
-  function length(){var n=dv.getInt32(pos,le);pos+=4;if(n<0)throw new RangeError('negative vector length');return n;}
+  function length(){
+    var n=dv.getInt32(pos,le);
+    pos+=4;
+    if(n<0)throw new RangeError('negative vector length');
+    return n;
+  }
   function r(){
     var t=rInt8(),i,n,a,keys,vals,o,j;
     if(t<0&&t>-20&&readers[-t])return readers[-t]();
-    if(t>99){if(t===100){rSymbol();return r();}if(t<104)return rInt8()===0&&t===101?null:'func';if(t>105)r();else for(n=length(),i=0;i<n;i++)r();return 'func';}
-    if(t===99){var flip=ub[pos]===98;keys=r();vals=r();if(flip)return [keys,vals];o={};for(i=0;i<keys.length;i++)o[keys[i]]=vals[i];return o;}
+    if(t>99){
+      if(t===100){rSymbol();return r();}
+      if(t<104)return rInt8()===0&&t===101?null:'func';
+      if(t>105)r();
+      else for(n=length(),i=0;i<n;i++)r();
+      return 'func';
+    }
+    if(t===99){
+      var flip=ub[pos]===98;
+      keys=r();
+      vals=r();
+      if(flip)return [keys,vals];
+      o={};
+      for(i=0;i<keys.length;i++)o[keys[i]]=vals[i];
+      return o;
+    }
     pos++;
-    if(t===98){rInt8();keys=r();vals=r();a=new Array(vals.length?vals[0].length:0);for(j=0;j<a.length;j++){o={};for(i=0;i<keys.length;i++)o[keys[i]]=vals[i][j];a[j]=o;}return a;}
+    if(t===98){
+      rInt8();
+      keys=r();
+      vals=r();
+      a=new Array(vals.length?vals[0].length:0);
+      for(j=0;j<a.length;j++){
+        o={};
+        for(i=0;i<keys.length;i++)o[keys[i]]=vals[i][j];
+        a[j]=o;
+      }
+      return a;
+    }
     n=length();
     if(!readers[t])throw new Error('unsupported IPC type '+t);
     if(n>(ub.length-pos)/widths[t])throw new RangeError('truncated vector');
@@ -182,8 +219,16 @@ function serialize(x){
   function int(v){dv.setInt32(pos,v,true);pos+=4;}
   function float(v){dv.setFloat64(pos,v,true);pos+=8;}
   function utf8(s){
-    if(kdbEncoder&&kdbEncoder.encodeInto){var result=kdbEncoder.encodeInto(s,ub.subarray(pos));if(result.read!==s.length)throw new RangeError('serialization size mismatch');pos+=result.written;}
-    else {var a=u8u16(s);ub.set(a,pos);pos+=a.length;}
+    if(kdbEncoder&&kdbEncoder.encodeInto){
+      var result=kdbEncoder.encodeInto(s,ub.subarray(pos));
+      if(result.read!==s.length)throw new RangeError('serialization size mismatch');
+      pos+=result.written;
+    }
+    else {
+      var a=u8u16(s);
+      ub.set(a,pos);
+      pos+=a.length;
+    }
   }
   function symbol(s){byte(-11);utf8(s);byte(0);}
   function listHeader(n){byte(0);byte(0);int(n);}
